@@ -1,7 +1,32 @@
 const tokenKey = 'voice-notepad-token';
+const profilesKey = 'voice-notepad-profiles';
 const apiBase = import.meta.env.VITE_API_URL || '';
 export const getToken = () => localStorage.getItem(tokenKey);
 export const setToken = token => token ? localStorage.setItem(tokenKey, token) : localStorage.removeItem(tokenKey);
+
+export function getProfiles() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(profilesKey) || '[]');
+    return Array.isArray(raw) ? raw.filter(p => p?.id && p?.token) : [];
+  } catch { return []; }
+}
+
+export function saveProfile(user, token) {
+  if (!user?.id || !token) return getProfiles();
+  const next = [
+    { id: user.id, name: user.name, username: user.username || '', token },
+    ...getProfiles().filter(p => p.id !== user.id)
+  ];
+  localStorage.setItem(profilesKey, JSON.stringify(next));
+  setToken(token);
+  return next;
+}
+
+export function removeProfile(profileId) {
+  const next = getProfiles().filter(p => p.id !== profileId);
+  localStorage.setItem(profilesKey, JSON.stringify(next));
+  return next;
+}
 
 export async function api(path, options = {}) {
   const response = await fetch(`${apiBase}/api${path}`, {
