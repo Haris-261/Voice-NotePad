@@ -31,30 +31,32 @@ app.use(async (req, res, next) => {
 });
 
 const normalizeEmail = (value = '') => String(value).trim().toLowerCase();
-const publicUser = user => ({ id: user.id, name: user.name, email: user.email, role: user.role, createdAt: user.createdAt });
+const normalizeUsername = (value = '') => String(value).trim().toLowerCase();
+const publicUser = user => ({ id: user.id, name: user.name, username: user.username, email: user.email, role: user.role, status: user.status || 'active', createdAt: user.createdAt });
 
-app.post('/api/auth/signup', async (req, res) => {
+app.post('/api/auth/enter', async (req, res) => {
   try {
     const name = String(req.body.name || '').trim();
-    const email = normalizeEmail(req.body.email);
-    const password = String(req.body.password || '');
+    const username = normalizeUsername(req.body.username);
     if (name.length < 2) return res.status(400).json({ message: 'Name must be at least 2 characters' });
-    if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email' });
-    if (password.length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
-    if (await User.exists({ email })) return res.status(409).json({ message: 'Email is already registered' });
-    const role = email === normalizeEmail(process.env.ADMIN_EMAIL) ? 'admin' : 'user';
-    const user = await User.create({ name, email, role, passwordHash: await bcrypt.hash(password, 12) });
+    if (!/^[a-z0-9_.-]{3,40}$/.test(username)) {
+      return res.status(400).json({ message: 'Username must be 3–40 characters (letters, numbers, _, ., -)' });
+    }
+    if (await User.exists({ username })) {
+      return res.status(409).json({ message: 'This username is already taken. Please choose another.' });
+    }
+    const user = await User.create({ name, username, role: 'user', status: 'active' });
     res.status(201).json({ token: signToken(user), user: publicUser(user) });
   } catch (error) {
-    if (error?.code === 11000) return res.status(409).json({ message: 'Email is already registered' });
-    res.status(500).json({ message: 'Could not create account' });
+    if (error?.code === 11000) return res.status(409).json({ message: 'This username is already taken. Please choose another.' });
+    res.status(500).json({ message: 'Could not set up workspace' });
   }
 });
 
 app.post('/api/auth/login', async (req, res) => {
   const email = normalizeEmail(req.body.email);
   const user = await User.findOne({ email });
-  if (!user || !(await bcrypt.compare(String(req.body.password || ''), user.passwordHash))) return res.status(401).json({ message: 'Incorrect email or password' });
+  if (!user || !user.passwordHash || !(await bcrypt.compare(String(req.body.password || ''), user.passwordHash))) return res.status(401).json({ message: 'Incorrect email or password' });
   if (email === normalizeEmail(process.env.ADMIN_EMAIL) && user.role !== 'admin') { user.role = 'admin'; await user.save(); }
   res.json({ token: signToken(user), user: publicUser(user) });
 });
@@ -147,8 +149,26 @@ app.get('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
 });
 
 app.get('/api/admin/notes', requireAuth, requireAdmin, async (req, res) => {
-  const notes = await Note.find().populate('owner', 'name email').sort({ updatedAt: -1 }).lean();
+  const notes = await Note.find().populate('owner', 'name username email status').sort({ updatedAt: -1 }).lean();
   res.json({ notes });
+});
+
+app.patch('/api/admin/users/:id/status', requireAuth, requireAdmin, async (req, res) => {
+  const status = String(req.body.status || '');
+  if (!['active', 'suspended', 'blocked'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
+  if (String(req.params.id) === String(req.user.id)) return res.status(400).json({ message: 'You cannot change your own status' });
+  const updated = await User.findByIdAndUpdate(req.params.id, { status }, { new: true }).select('-passwordHash').lean();
+  if (!updated) return res.status(404).json({ message: 'User not found' });
+  res.json({ user: updated });
+});
+
+app.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
+  if (String(req.params.id) === String(req.user.id)) return res.status(400).json({ message: 'You cannot delete your own admin account' });
+  const target = await User.findById(req.params.id);
+  if (!target) return res.status(404).json({ message: 'User not found' });
+  await Note.deleteMany({ owner: target._id });
+  await target.deleteOne();
+  res.status(204).end();
 });
 
 app.patch('/api/admin/password', requireAuth, requireAdmin, async (req, res) => {

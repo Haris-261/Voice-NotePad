@@ -2,9 +2,11 @@ import mongoose from 'mongoose';
 
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 80 },
-  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-  passwordHash: { type: String, required: true },
-  role: { type: String, enum: ['user', 'admin'], default: 'user' }
+  username: { type: String, unique: true, sparse: true, lowercase: true, trim: true, maxlength: 40 },
+  email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
+  passwordHash: { type: String },
+  role: { type: String, enum: ['user', 'admin'], default: 'user' },
+  status: { type: String, enum: ['active', 'suspended', 'blocked'], default: 'active' }
 }, { timestamps: true });
 
 const itemSchema = new mongoose.Schema({

@@ -10,9 +10,12 @@ export async function api(path, options = {}) {
   });
   if (response.status === 204) return null;
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/signup')) {
+  if (response.status === 401 && !path.startsWith('/auth/enter') && !path.startsWith('/auth/login')) {
     setToken(null);
     window.dispatchEvent(new CustomEvent('auth:expired'));
+  }
+  if (response.status === 403 && (data.code === 'ACCOUNT_BLOCKED' || data.code === 'ACCOUNT_SUSPENDED')) {
+    window.dispatchEvent(new CustomEvent('auth:restricted', { detail: { code: data.code, message: data.message } }));
   }
   if (!response.ok) throw new Error(data.detail || data.message || 'Something went wrong');
   return data;

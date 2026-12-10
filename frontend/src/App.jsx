@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, CalendarDays, Download, Eye, EyeOff, FileText, LogOut, Mic, Moon, Plus, Search, Sun, Trash2, Wifi, WifiOff, X } from 'lucide-react';
+import { Calculator, CalendarDays, Download, FileText, Mic, Moon, Plus, Search, ShieldAlert, Sun, Trash2, Wifi, WifiOff, X } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { api, getToken, setToken } from './api.js';
 import { deleteLocal, localDb, saveLocal } from './db.js';
@@ -16,30 +16,48 @@ const parsePastedItems = text => text.split(/\r?\n/).map(line => line.trim()).fi
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [restricted, setRestricted] = useState(null);
   const [loading, setLoading] = useState(Boolean(getToken()));
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'light');
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('theme', theme); }, [theme]);
   useEffect(() => {
     if (!getToken()) return setLoading(false);
-    api('/auth/me').then(data => setUser(data.user)).catch(() => setToken(null)).finally(() => setLoading(false));
+    api('/auth/me').then(data => { setRestricted(null); setUser(data.user); }).catch(err => { if (!String(err.message).includes('blocked') && !String(err.message).includes('suspended')) setToken(null); }).finally(() => setLoading(false));
   }, []);
-  useEffect(() => { const expired = () => setUser(null); addEventListener('auth:expired', expired); return () => removeEventListener('auth:expired', expired); }, []);
+  useEffect(() => {
+    const expired = () => { setUser(null); setRestricted(null); };
+    const onRestricted = event => setRestricted(event.detail);
+    addEventListener('auth:expired', expired);
+    addEventListener('auth:restricted', onRestricted);
+    return () => { removeEventListener('auth:expired', expired); removeEventListener('auth:restricted', onRestricted); };
+  }, []);
   if (loading) return <div className="splash"><Logo /><span>Opening your notes…</span></div>;
-  if (!user) return <Auth onAuth={setUser} theme={theme} setTheme={setTheme} />;
-  return <Notes user={user} logout={() => { setToken(null); setUser(null); }} theme={theme} setTheme={setTheme} />;
+  if (restricted) return <RestrictedNotice restricted={restricted} theme={theme} setTheme={setTheme} onReset={() => { setToken(null); setUser(null); setRestricted(null); }} />;
+  if (!user) return <SetupProfile onComplete={setUser} theme={theme} setTheme={setTheme} />;
+  return <Notes user={user} theme={theme} setTheme={setTheme} />;
 }
 
 function Logo() { return <span className="logo"><span>V</span></span>; }
 function ThemeButton({ theme, setTheme }) { return <button className="icon-button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Moon size={19} /> : <Sun size={19} />}</button>; }
 
-function Auth({ onAuth, theme, setTheme }) {
-  const [mode, setMode] = useState('login'); const [show, setShow] = useState(false); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ name: '', email: '', password: '' });
-  const submit = async event => { event.preventDefault(); setBusy(true); setError(''); try { const data = await api(`/auth/${mode}`, { method: 'POST', body: JSON.stringify(form) }); setToken(data.token); onAuth(data.user); } catch (error) { setError(error.message); } finally { setBusy(false); } };
-  return <main className="auth-page"><div className="auth-brand"><Logo /><strong>Voice NotePad</strong><ThemeButton {...{ theme, setTheme }} /></div><section className="auth-card"><p className="eyebrow">{mode === 'login' ? 'WELCOME BACK' : 'START WRITING'}</p><h1>{mode === 'login' ? 'Your notes, your voice.' : 'Create your account.'}</h1><p className="muted">English, Urdu and Roman Urdu expense notes.</p><form onSubmit={submit}>{mode === 'signup' && <label>Name<input required minLength="2" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>}<label>Email<input required type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></label><label>Password<div className="password"><input required minLength="8" type={show ? 'text' : 'password'} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /><button type="button" onClick={() => setShow(!show)}>{show ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>{error && <p className="error">{error}</p>}<button className="primary wide" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button></form><p className="switch">{mode === 'login' ? 'New here?' : 'Already registered?'} <button onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? 'Create account' : 'Sign in'}</button></p></section></main>;
+function RestrictedNotice({ restricted, theme, setTheme, onReset }) {
+  return <main className="auth-page"><div className="auth-brand"><Logo /><strong>Voice NotePad</strong><ThemeButton {...{ theme, setTheme }} /></div><section className="auth-card"><ShieldAlert size={36} /><p className="eyebrow" style={{ marginTop: 14 }}>{restricted.code === 'ACCOUNT_BLOCKED' ? 'ACCOUNT BLOCKED' : 'ACCOUNT SUSPENDED'}</p><h1>Access restricted</h1><p className="muted">{restricted.message}</p><button className="secondary wide" style={{ marginTop: 20 }} onClick={onReset}>Use a different username</button></section></main>;
 }
 
-function Notes({ user, logout, theme, setTheme }) {
+function SetupProfile({ onComplete, theme, setTheme }) {
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ name: '', username: '' });
+  const submit = async event => {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      const data = await api('/auth/enter', { method: 'POST', body: JSON.stringify({ name: form.name.trim(), username: form.username.trim().toLowerCase() }) });
+      setToken(data.token); onComplete(data.user);
+    } catch (error) { setError(error.message); } finally { setBusy(false); }
+  };
+  return <main className="auth-page"><div className="auth-brand"><Logo /><strong>Voice NotePad</strong><ThemeButton {...{ theme, setTheme }} /></div><section className="auth-card"><p className="eyebrow">ONE-TIME SETUP</p><h1>Your notes, your voice.</h1><p className="muted">Enter your name and a unique username once — no email or password needed.</p><form onSubmit={submit}><label>Name<input required minLength="2" placeholder="e.g. Muhammad Haris" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label><label>Unique Username<input required minLength="3" maxLength="40" pattern="[a-zA-Z0-9_.-]+" title="Letters, numbers, _, . or - only (no spaces)" placeholder="e.g. haris_01" value={form.username} onChange={e => setForm({ ...form, username: e.target.value.toLowerCase().replace(/\s+/g, '') })} /></label>{error && <p className="error">{error}</p>}<button className="primary wide" disabled={busy}>{busy ? 'Setting up…' : 'Continue to Notes'}</button></form></section></main>;
+}
+
+function Notes({ user, theme, setTheme }) {
   const [notes, setNotes] = useState([]); const [selected, setSelected] = useState(null); const [query, setQuery] = useState(''); const [date, setDate] = useState(''); const [noteFilter, setNoteFilter] = useState('spend'); const [online, setOnline] = useState(navigator.onLine); const [showCreate, setShowCreate] = useState(false); const [deleteTarget, setDeleteTarget] = useState(null);
   const syncTimer = useRef(null); const syncing = useRef(false);
   const refresh = useCallback(async () => { const rows = await localDb.notes.where('userId').equals(user.id).toArray(); setNotes(rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))); }, [user.id]);
@@ -52,7 +70,7 @@ function Notes({ user, logout, theme, setTheme }) {
   const confirmRemove = async () => { if (!deleteTarget) return; await deleteLocal(deleteTarget.clientId, user.id); setDeleteTarget(null); setSelected(null); await refresh(); sync(); };
   const visible = notes.filter(note => (note.noteType || 'spend') === noteFilter && (!query || note.title.toLowerCase().includes(query.toLowerCase())) && (!date || inputDate(note.noteDate) === date));
   const active = notes.find(note => note.clientId === selected);
-  return <div className="app-shell"><header><span className="brand"><Logo /><span>Voice NotePad</span></span><div className="header-actions"><span className={`status ${online ? '' : 'offline'}`}>{online ? <Wifi size={15} /> : <WifiOff size={15} />}{online ? 'Synced' : 'Offline'}</span><ThemeButton {...{ theme, setTheme }} /><button className="avatar">{user.name[0].toUpperCase()}</button><button className="icon-button" onClick={logout}><LogOut size={19} /></button></div></header><main className="notes-page"><aside className={active ? 'mobile-hidden' : ''}><div className="aside-head"><div><p className="eyebrow">YOUR LIBRARY</p><h1>Notes</h1></div><button className="primary square" onClick={() => setShowCreate(true)}><Plus /></button></div><div className="note-filter-tabs"><button className={noteFilter === 'simple' ? 'active' : ''} onClick={() => { setNoteFilter('simple'); setSelected(null); }}>Simple Notes</button><button className={noteFilter === 'spend' ? 'active' : ''} onClick={() => { setNoteFilter('spend'); setSelected(null); }}>Spend Notes</button></div><div className="search"><Search size={18} /><input placeholder="Search title" value={query} onChange={e => setQuery(e.target.value)} /></div><div className="date-filter"><CalendarDays size={17} /><input type="date" value={date} onChange={e => setDate(e.target.value)} />{date && <button onClick={() => setDate('')}><X size={15} /></button>}</div><div className="note-list">{visible.map(note => <button key={note.clientId} className={`note-row ${selected === note.clientId ? 'active' : ''}`} onClick={() => setSelected(note.clientId)}><div><strong>{note.title}</strong><span>{displayDate(note.noteDate)} · {(note.noteType || 'spend') === 'simple' ? 'Simple note' : `${note.items.length} items`}</span></div>{(note.noteType || 'spend') === 'spend' && <b>{money(note.items.reduce((sum, item) => sum + Number(item.amount), 0))}</b>}</button>)}</div></aside><section className={`editor-panel ${active ? 'active' : ''}`}>{active ? <Editor note={active} onSave={save} onDelete={() => remove(active.clientId)} onBack={() => setSelected(null)} online={online} /> : <div className="blank-state"><h2>Select or create a note</h2><button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Create note</button></div>}</section></main>{showCreate && <CreateModal onClose={() => setShowCreate(false)} onCreate={create} />}{deleteTarget && <DeleteNoteModal note={deleteTarget} onCancel={() => setDeleteTarget(null)} onConfirm={confirmRemove} />}</div>;
+  return <div className="app-shell"><header><span className="brand"><Logo /><span>Voice NotePad</span></span><div className="header-actions"><span className={`status ${online ? '' : 'offline'}`}>{online ? <Wifi size={15} /> : <WifiOff size={15} />}{online ? 'Synced' : 'Offline'}</span><ThemeButton {...{ theme, setTheme }} />{user.username && <span className="user-pill">@{user.username}</span>}<button className="avatar" title={user.name}>{user.name[0].toUpperCase()}</button></div></header><main className="notes-page"><aside className={active ? 'mobile-hidden' : ''}><div className="aside-head"><div><p className="eyebrow">YOUR LIBRARY</p><h1>Notes</h1></div><button className="primary square" onClick={() => setShowCreate(true)}><Plus /></button></div><div className="note-filter-tabs"><button className={noteFilter === 'simple' ? 'active' : ''} onClick={() => { setNoteFilter('simple'); setSelected(null); }}>Simple Notes</button><button className={noteFilter === 'spend' ? 'active' : ''} onClick={() => { setNoteFilter('spend'); setSelected(null); }}>Spend Notes</button></div><div className="search"><Search size={18} /><input placeholder="Search title" value={query} onChange={e => setQuery(e.target.value)} /></div><div className="date-filter"><CalendarDays size={17} /><input type="date" value={date} onChange={e => setDate(e.target.value)} />{date && <button onClick={() => setDate('')}><X size={15} /></button>}</div><div className="note-list">{visible.map(note => <button key={note.clientId} className={`note-row ${selected === note.clientId ? 'active' : ''}`} onClick={() => setSelected(note.clientId)}><div><strong>{note.title}</strong><span>{displayDate(note.noteDate)} · {(note.noteType || 'spend') === 'simple' ? 'Simple note' : `${note.items.length} items`}</span></div>{(note.noteType || 'spend') === 'spend' && <b>{money(note.items.reduce((sum, item) => sum + Number(item.amount), 0))}</b>}</button>)}</div></aside><section className={`editor-panel ${active ? 'active' : ''}`}>{active ? <Editor note={active} onSave={save} onDelete={() => remove(active.clientId)} onBack={() => setSelected(null)} online={online} /> : <div className="blank-state"><h2>Select or create a note</h2><button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Create note</button></div>}</section></main>{showCreate && <CreateModal onClose={() => setShowCreate(false)} onCreate={create} />}{deleteTarget && <DeleteNoteModal note={deleteTarget} onCancel={() => setDeleteTarget(null)} onConfirm={confirmRemove} />}</div>;
 }
 
 function CreateModal({ onClose, onCreate }) {
